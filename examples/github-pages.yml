@@ -39,27 +39,18 @@ jobs:
       # until a board changes.
       ONLY: schematic,pcb,render
     steps:
-      - name: Install kicad-visor
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ffmpeg librsvg2-bin python3-venv git xvfb xauth
-          python3 -m venv /opt/kicad-visor
-          /opt/kicad-visor/bin/pip install git+https://github.com/piruetasxyz/kicad-visor@v0.0.3
-
       - uses: actions/checkout@v7
 
-      - name: Restore rendered frames
-        uses: actions/cache@v6
+      # Installs kicad-visor, restores the cached turntable frames and
+      # exports. If your boards use fonts that are not in the KiCad image,
+      # add them (see "GitHub Action" in kicad-visor's README):
+      #   fonts: |
+      #     https://example.com/MyFont.ttf <sha256 of MyFont.ttf>
+      #   require-fonts: |
+      #     MyFont
+      - uses: piruetasxyz/kicad-visor@v0.0.4
         with:
-          path: ~/.cache/kicad-visor
-          # A new key whenever the boards, the settings or this workflow
-          # (what is exported) change, so newly rendered frames get saved.
-          key: kicad-visor-${{ hashFiles('**/*.kicad_pcb', 'kicad-visor-config.py', '.github/workflows/*.yml') }}
-          restore-keys: kicad-visor-
-
-      # An invisible display, in case kicad-cli's 3D renderer wants one.
-      - name: Export
-        run: xvfb-run -a /opt/kicad-visor/bin/kicad-visor export . --output _site --only "$ONLY"
+          args: export . --output _site --only ${{ env.ONLY }}
 
       - uses: actions/upload-pages-artifact@v5
         with:

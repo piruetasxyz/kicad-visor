@@ -1,0 +1,147 @@
+# kicad-visor as a GitHub Action: installs kicad-visor, any extra fonts your
+# boards use, restores the cached turntable frames and runs one kicad-visor
+# command. See "GitHub Action" in README.md.
+#
+# Runs inside the official KiCad image, which the job has to set:
+#
+#   container:
+#     image: kicad/kicad:10.0-full
+#     options: --user root
+#
+# The image has no git: to check out submodules, or to commit what you
+# render, install it before actions/checkout (see README.md).
+
+name: kicad-visor
+description: Docs out of KiCad projects (schematics, PCB layers, 3D renders and looping turntable videos), with your own fonts.
+author: piruetas
+
+branding:
+  icon: cpu
+  color: purple
+
+inputs:
+  args:
+    description: >-
+      What to run, as on the command line after "kicad-visor". For example
+      "export . --output _site --only schematic,pcb,render,turntable", or
+      "turntable board.kicad_pcb -o board.mp4 --background '#ff9ecf'".
+    required: true
+  fonts:
+    description: >-
+      Extra fonts to install before rendering, one per line. Each line is a
+      path to a font file (for example a private font written from a secret)
+      or "URL SHA256", to download a font and check it. Fonts that are not
+      installed are silently replaced by KiCad.
+    required: false
+    default: ""
+  require-fonts:
+    description: >-
+      Font families that have to be installed, one per line, as KiCad names
+      them in the board (for example "IBM Plex Mono SemiBold"). The action
+      fails if one is missing, instead of rendering with a replacement.
+    required: false
+    default: ""
+  cache:
+    description: >-
+      "true" to keep rendered turntable frames between runs, so only boards
+      that change are rendered again. The fonts are part of the cache key:
+      changing them renders everything again.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Install kicad-visor
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v kicad-cli >/dev/null || ! command -v apt-get >/dev/null; then
+          echo "::error::kicad-visor runs inside the kicad/kicad image, with options: --user root (see README.md)."
+          exit 1
+        fi
+        apt-get update
+        apt-get install -y --no-install-recommends \
+          ffmpeg librsvg2-bin python3-venv xvfb xauth fontconfig curl ca-certificates
+        python3 -m venv /opt/kicad-visor
+        /opt/kicad-visor/bin/pip install --quiet "$GITHUB_ACTION_PATH"
+        /opt/kicad-visor/bin/kicad-visor --version
+
+    - name: Install fonts
+      id: fonts
+      shell: bash
+      env:
+        FONTS: ${{ inputs.fonts }}
+        REQUIRE_FONTS: ${{ inputs.require-fonts }}
+      run: |
+        set -euo pipefail
+        folder=/usr/local/share/fonts/kicad-visor
+        mkdir -p "$folder"
+        while read -r first second rest; do
+          [ -z "$first" ] && continue
+          case "$first" in
+            http://*|https://*)
+              if [ -z "$second" ]; then
+                echo "::error::Font $first has no SHA256: write \"URL SHA256\" on its line."
+                exit 1
+              fi
+              name=$(basename "${first%%\?*}")
+              name=$(printf '%b' "${name//%/\\x}")
+              curl -fsSL -o "$folder/$name" "$first"
+              echo "$second  $folder/$name" | sha256sum -c -
+              ;;
+            *)
+              if [ ! -f "$first" ]; then
+                echo "::error::Font file $first does not exist."
+                exit 1
+              fi
+              cp "$first" "$folder/"
+              ;;
+          esac
+        done <<< "$FONTS"
+        fc-cache -f
+
+        while IFS= read -r family; do
+          family=$(echo "$family" | xargs)
+          [ -z "$family" ] && continue
+          if ! fc-list --format '%{family}\n%{fullname}\n' | tr ',' '\n' | grep -qixF "$family"; then
+            echo "::error::Font \"$family\" is not installed: add it to fonts."
+            exit 1
+          fi
+          echo "Font installed: $family"
+        done <<< "$REQUIRE_FONTS"
+
+        # The frames cache keeps boards by board and motion, not by font:
+        # the fonts go in the cache key so a font change renders again.
+        hash=$( (cd "$folder" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) | sha256sum | cut -c1-12)
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+    - name: Describe the run
+      id: run
+      shell: bash
+      env:
+        ARGS: ${{ inputs.args }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        set -euo pipefail
+        echo "hash=$(printf '%s %s' "$ARGS" "$ACTION_REF" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore rendered frames
+      if: inputs.cache == 'true'
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/kicad-visor
+        # A new key when the fonts, the boards, the settings or the command
+        # change, so newly rendered frames get saved. Older frames of the
+        # same fonts are restored and reused where they still fit.
+        key: kicad-visor-${{ steps.fonts.outputs.hash }}-${{ steps.run.outputs.hash }}-${{ hashFiles('**/*.kicad_pcb', '**/kicad-visor-config.py') }}
+        restore-keys: kicad-visor-${{ steps.fonts.outputs.hash }}-
+
+    # An invisible display, in case kicad-cli's 3D renderer wants one.
+    - name: Run kicad-visor
+      shell: bash
+      env:
+        ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+        eval "xvfb-run -a /opt/kicad-visor/bin/kicad-visor $ARGS"

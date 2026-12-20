@@ -138,7 +138,44 @@ Turntables are not part of the default export, because they take tens of minutes
 1. Copy it to `.github/workflows/kicad-visor.yml` in the repository with your boards.
 2. In the repository's Settings > Pages, set the source to "GitHub Actions".
 
-[kicad-visor-demo](https://github.com/piruetasxyz/kicad-visor-demo) uses it, as a working example. It runs inside the official `kicad/kicad:10.0-full` image (KiCad 10 with 3D models); change the version to match the KiCad your boards were saved with. A `kicad-visor-config.py` at the root of the repository is used, as locally. Turntable videos are off by default; add `turntable` to `ONLY` in the workflow to enable them. The first run renders frames for tens of minutes per board; they are cached between runs and only rendered again when a board changes.
+[kicad-visor-demo](https://github.com/piruetasxyz/kicad-visor-demo) uses it, as a working example. It runs inside the official `kicad/kicad:10.0-full` image (KiCad 10 with 3D models); change the version to match the KiCad your boards were saved with. A `kicad-visor-config.py` at the root of the repository is used, as locally. Turntable videos are off by default; add `turntable` to `ONLY` in the workflow to enable them. The first run renders frames for several minutes per board; they are cached between runs and only rendered again when a board changes.
+
+## GitHub Action
+
+kicad-visor is also a GitHub Action, which the workflow above uses: it installs kicad-visor and any extra fonts, restores the cached turntable frames and runs one kicad-visor command.
+
+```yaml
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    container:
+      image: kicad/kicad:10.0-full
+      options: --user root
+    steps:
+      - uses: actions/checkout@v7
+      - uses: piruetasxyz/kicad-visor@v0.0.4
+        with:
+          args: turntable hardware/board/board.kicad_pcb -o board.mp4 --background '#ff9ecf'
+          fonts: |
+            /tmp/fonts/MyPrivateFont.otf
+            https://example.com/MyFont.ttf <sha256 of MyFont.ttf>
+          require-fonts: |
+            MyPrivateFont
+            MyFont
+```
+
+Inputs:
+
+- `args` (required): what to run, as on the command line after `kicad-visor`.
+- `fonts`: extra fonts to install, one per line: a path to a font file, or `URL SHA256` to download one and check it. KiCad silently replaces fonts that are not installed, so text on the silkscreen would look different. A private font can be kept in a secret, base64 encoded, and written to a file outside the repository before this step: `printf '%s' "$FONT" | base64 --decode > /tmp/fonts/MyPrivateFont.otf`.
+- `require-fonts`: font families that have to be installed, one per line, as the board names them. The action fails if one is missing, instead of rendering with a replacement.
+- `cache` (default `true`): keep the rendered turntable frames between runs. The fonts, the command, the boards and `kicad-visor-config.py` are part of the cache key, so changing any of them renders again what changed.
+
+The job has to run inside the `kicad/kicad` image as root, as above. The image has no git: to check out submodules (`submodules: true`), or to commit what you render, install it before `actions/checkout`:
+
+```yaml
+      - run: apt-get update && apt-get install -y --no-install-recommends git
+```
 
 ## Configuration
 
