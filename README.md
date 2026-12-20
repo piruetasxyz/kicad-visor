@@ -153,7 +153,7 @@ jobs:
       options: --user root
     steps:
       - uses: actions/checkout@v7
-      - uses: piruetasxyz/kicad-visor@v0.0.4
+      - uses: piruetasxyz/kicad-visor@v0.0.5
         with:
           args: turntable hardware/board/board.kicad_pcb -o board.mp4 --background '#ff9ecf'
           fonts: |

@@ -101,11 +101,19 @@ runs:
         done <<< "$FONTS"
         fc-cache -f
 
+        # Saved first: with pipefail, grep -q stopping at the first match
+        # would make fc-list fail (SIGPIPE) and look like a missing font.
+        installed=$(fc-list --format '%{family}\n%{fullname}\n' | tr ',' '\n')
         while IFS= read -r family; do
           family=$(echo "$family" | xargs)
           [ -z "$family" ] && continue
-          if ! fc-list --format '%{family}\n%{fullname}\n' | tr ',' '\n' | grep -qixF "$family"; then
+          if ! grep -qixF "$family" <<< "$installed"; then
             echo "::error::Font \"$family\" is not installed: add it to fonts."
+            # Installed fonts with a similar name, in case it is only named
+            # differently.
+            first_word=${family%% *}
+            similar=$(grep -iF "$first_word" <<< "$installed" | sort -u || true)
+            echo "Installed fonts with \"$first_word\" in their name: ${similar:-none}"
             exit 1
           fi
           echo "Font installed: $family"

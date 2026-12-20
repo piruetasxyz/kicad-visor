@@ -48,7 +48,7 @@ jobs:
       #     https://example.com/MyFont.ttf <sha256 of MyFont.ttf>
       #   require-fonts: |
       #     MyFont
-      - uses: piruetasxyz/kicad-visor@v0.0.4
+      - uses: piruetasxyz/kicad-visor@v0.0.5
         with:
           args: export . --output _site --only ${{ env.ONLY }}
 
